@@ -495,6 +495,14 @@ function formatDurationShort(ms) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function formatTotalWithHours(ms) {
+  const safeMs = Math.max(0, Number(ms) || 0);
+  const shortClock = formatDurationShort(safeMs);
+  const totalMinutes = Math.round(safeMs / 60000);
+  const hoursDec = (safeMs / 3600000).toFixed(1).replace(/\.0$/, '');
+  return `${shortClock} (${hoursDec}h · ${totalMinutes}m)`;
+}
+
 function startTimer() {
   const now = Date.now();
   pushState({ ...state, running: true, startedAt: now, remainingMs: computeRemainingMs(state, now) });
@@ -868,7 +876,7 @@ function render() {
         <div class="flex flex-wrap items-center gap-2.5">
           <div class="flex items-center gap-2">
             <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
-            <span class="font-bold tracking-tight text-white">Remote<span class="text-emerald-400">Timer</span></span>
+            <span class="font-bold tracking-tight text-white">Remote <span class="text-emerald-400">Timer</span></span>
           </div>
 
           <button id="open-rooms-modal-btn" class="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs hover:border-emerald-500/60 hover:bg-zinc-800">
@@ -1215,7 +1223,7 @@ function renderControllerView(activeTimer, remMs, activeMsg, totalShowMs, roomMe
       <div class="lg:col-span-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5 space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-base font-semibold text-white">Rundown Timers</h2>
-          <span class="font-mono text-xs text-zinc-400">Total: ${formatDurationShort(totalShowMs)}</span>
+          <span class="font-mono text-xs text-zinc-400">Total: ${formatTotalWithHours(totalShowMs)}</span>
         </div>
 
         <div class="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
@@ -1442,7 +1450,6 @@ function bindEvents() {
   });
   document.getElementById('viewer-fullscreen-btn')?.addEventListener('click', toggleViewerFullscreen);
 
-  // Add timer at selected position
   const submitNewTimer = () => {
     const titleEl = document.getElementById('new-timer-title');
     const minsEl = document.getElementById('new-timer-mins');
@@ -1460,7 +1467,6 @@ function bindEvents() {
     }
   });
 
-  // Select, reorder, edit, inline-insert, and delete timers
   document.querySelectorAll('.select-timer-btn').forEach(btn =>
     btn.addEventListener('click', () => selectTimer(Number(btn.dataset.selectTimer), false))
   );
@@ -1530,7 +1536,6 @@ function bindEvents() {
     btn.addEventListener('click', () => deleteTimerItem(Number(btn.dataset.delTimer)))
   );
 
-  // Drag-and-drop reordering for rundown rows
   document.querySelectorAll('.timer-row').forEach(row => {
     row.addEventListener('dragstart', (e) => {
       draggedTimerIndex = Number(row.dataset.timerRow);
