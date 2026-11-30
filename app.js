@@ -784,7 +784,7 @@ function render() {
         <div class="flex flex-wrap items-center gap-2.5">
           <div class="flex items-center gap-2">
             <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
-            <span class="font-bold tracking-tight text-white">StageTimer <span class="text-emerald-400">Pro</span></span>
+            <span class="font-bold tracking-tight text-white">Remote <span class="text-emerald-400">Timer</span></span>
           </div>
 
           <button id="open-rooms-modal-btn" class="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs hover:border-emerald-500/60 hover:bg-zinc-800">
