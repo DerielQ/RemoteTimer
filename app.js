@@ -530,6 +530,14 @@ async function deleteRoom(code) {
     alert('You need at least one room.');
     return;
   }
+
+  const roomLabel = (roomsIndex[clean]?.name && roomsIndex[clean].name !== 'Demo Event')
+    ? `${roomsIndex[clean].name} (${clean})`
+    : clean;
+
+  const confirmed = confirm(`Delete room "${roomLabel}"? This removes its local and cloud timer state.`);
+  if (!confirmed) return;
+
   delete roomsIndex[clean];
   saveRoomsIndex(roomsIndex);
   localStorage.removeItem(roomStorageKey(clean));
