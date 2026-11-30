@@ -80,6 +80,7 @@ let isRendering = false;
 let editingTimerIndex = null;
 let insertAfterIndex = null;
 let draggedTimerIndex = null;
+let cloudSaveLabel = null;
 
 let fbDb = null;
 let fbRoomRef = null;
@@ -143,7 +144,11 @@ function loadLocalState(room) {
     const resolvedName = parsed.eventName && parsed.eventName !== 'Demo Event'
       ? parsed.eventName
       : metaName;
-    return { ...createInitialState(resolvedName), ...parsed, eventName: resolvedName };
+    const base = createInitialState(resolvedName);
+    const mergedTimers = Array.isArray(parsed.timers) && parsed.timers.length > 0
+      ? parsed.timers
+      : base.timers;
+    return { ...base, ...parsed, eventName: resolvedName, timers: mergedTimers };
   } catch {
     return createInitialState(roomsIndex[room]?.name || room);
   }
@@ -177,7 +182,8 @@ window.addEventListener('storage', (e) => {
       applyIncomingState(JSON.parse(e.newValue), 'storage');
     } catch {}
   } else if (e.key === ROOMS_INDEX_KEY && e.newValue) {
-    roomsIndex = loadRoomsIndex();
+    roomsIndex = { ...loadRoomsIndex(), ...roomsIndex };
+    saveRoomsIndex(roomsIndex);
     renderRoomsModalList();
   }
 });
@@ -230,7 +236,14 @@ async function connectFirebase(room) {
     sdk.onValue(fbIndexRef, (snap) => {
       const remoteIndex = snap.val();
       if (remoteIndex && typeof remoteIndex === 'object') {
-        roomsIndex = { ...roomsIndex, ...remoteIndex };
+        const merged = { ...remoteIndex, ...roomsIndex };
+        for (const [k, remoteEntry] of Object.entries(remoteIndex)) {
+          const localEntry = roomsIndex[k];
+          if (!localEntry || (remoteEntry?.updatedAt || 0) >= (localEntry?.updatedAt || 0)) {
+            merged[k] = remoteEntry;
+          }
+        }
+        roomsIndex = merged;
         saveRoomsIndex(roomsIndex);
         renderRoomsModalList();
         render();
@@ -260,6 +273,61 @@ async function connectFirebase(room) {
     fbStatus = 'error';
     renderHeaderStatus();
   }
+}
+
+async function saveRoomToFirebase() {
+  const rawName = roomsIndex[currentRoom]?.name || state.eventName || currentRoom;
+  const resolvedName = (rawName && rawName !== 'Demo Event') ? rawName : currentRoom;
+  const snapshotState = {
+    ...state,
+    eventName: resolvedName,
+    updatedAt: Date.now()
+  };
+
+  state = snapshotState;
+  saveLocalState(currentRoom, snapshotState);
+  ensureRoomInIndex(currentRoom, resolvedName);
+
+  if (bc) {
+    bc.postMessage({ type: 'STATE_SYNC', payload: snapshotState });
+  }
+
+  const cfg = getSavedFirebaseConfig();
+  if (!cfg || !cfg.databaseURL) {
+    fbStatus = 'local-only';
+    cloudSaveLabel = 'Saved Locally';
+    render();
+    setTimeout(() => {
+      cloudSaveLabel = null;
+      render();
+    }, 1800);
+    return;
+  }
+
+  try {
+    if (!fbDb || !fbRoomRef || !fbSdk) {
+      await connectFirebase(currentRoom);
+    }
+    if (fbRoomRef && fbSdk) {
+      await fbSdk.set(fbRoomRef, snapshotState);
+      syncRoomsIndexToCloud();
+      fbStatus = 'connected';
+      cloudSaveLabel = 'Saved!';
+    } else {
+      fbStatus = 'error';
+      cloudSaveLabel = 'Save Failed';
+    }
+  } catch (err) {
+    console.error('Manual Firebase save error:', err);
+    fbStatus = 'error';
+    cloudSaveLabel = 'Save Failed';
+  }
+
+  render();
+  setTimeout(() => {
+    cloudSaveLabel = null;
+    render();
+  }, 1800);
 }
 
 function pushState(nextState) {
@@ -293,7 +361,6 @@ function pushState(nextState) {
 function applyIncomingState(incoming, source) {
   if (!incoming || typeof incoming.updatedAt !== 'number') return;
   if (source !== 'firebase' && incoming.updatedAt <= (state.updatedAt || 0)) return;
-  if (source === 'firebase' && incoming.updatedAt < (state.updatedAt || 0)) return;
 
   const prevFlash = state.flashCount || 0;
   const fallbackName = roomsIndex[currentRoom]?.name || currentRoom;
@@ -301,8 +368,18 @@ function applyIncomingState(incoming, source) {
     ? incoming.eventName
     : fallbackName;
 
+  const base = createInitialState(resolvedName);
+  const mergedTimers = Array.isArray(incoming.timers) && incoming.timers.length > 0
+    ? incoming.timers
+    : base.timers;
+
   isRemoteApplying = true;
-  state = { ...createInitialState(resolvedName), ...incoming, eventName: resolvedName };
+  state = {
+    ...base,
+    ...incoming,
+    eventName: resolvedName,
+    timers: mergedTimers
+  };
   saveLocalState(currentRoom, state);
   isRemoteApplying = false;
 
@@ -411,6 +488,13 @@ async function createNewRoom(nameInput, codeInput, cloneCurrent) {
     ? sanitizeRoom(codeInput)
     : generateRoomCodeFromName(cleanName);
 
+  const prevRoom = currentRoom;
+  const prevName = (roomsIndex[prevRoom]?.name && roomsIndex[prevRoom].name !== 'Demo Event')
+    ? roomsIndex[prevRoom].name
+    : (state.eventName && state.eventName !== 'Demo Event' ? state.eventName : prevRoom);
+  ensureRoomInIndex(prevRoom, prevName);
+  saveLocalState(prevRoom, { ...state, eventName: prevName, updatedAt: Date.now() });
+
   ensureRoomInIndex(code, cleanName);
 
   const baseState = cloneCurrent
@@ -430,9 +514,13 @@ async function createNewRoom(nameInput, codeInput, cloneCurrent) {
   };
 
   saveLocalState(code, newState);
+  saveRoomsIndex(roomsIndex);
+
   if (fbDb && fbSdk) {
     await fbSdk.set(fbSdk.ref(fbDb, `rooms/${code}/state`), newState).catch(() => {});
+    syncRoomsIndexToCloud();
   }
+
   await switchRoom(code, cleanName);
 }
 
@@ -1221,9 +1309,14 @@ function renderControllerView(activeTimer, remMs, activeMsg, totalShowMs, roomMe
       </div>
 
       <div class="lg:col-span-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5 space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-semibold text-white">Rundown Timers</h2>
-          <span class="font-mono text-xs text-zinc-400">Total: ${formatTotalWithHours(totalShowMs)}</span>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-white">Rundown Timers</h2>
+            <span class="font-mono text-xs text-zinc-400">Total: ${formatTotalWithHours(totalShowMs)}</span>
+          </div>
+          <button id="save-firebase-btn" type="button" class="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 transition">
+            ${cloudSaveLabel ? escapeHtml(cloudSaveLabel) : 'Save Cloud'}
+          </button>
         </div>
 
         <div class="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
@@ -1322,6 +1415,8 @@ function renderControllerView(activeTimer, remMs, activeMsg, totalShowMs, roomMe
 
 function bindEvents() {
   document.querySelectorAll('.view-tab-btn').forEach(btn => btn.addEventListener('click', () => switchView(btn.dataset.view)));
+
+  document.getElementById('save-firebase-btn')?.addEventListener('click', saveRoomToFirebase);
 
   const roomsModal = document.getElementById('rooms-modal');
   document.getElementById('open-rooms-modal-btn')?.addEventListener('click', () => {
