@@ -963,7 +963,7 @@ function render() {
       <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2.5">
           <div class="flex items-center gap-2">
-            <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+            <img src="./hourglass.png" alt="Remote Timer logo" class="h-6 w-6 rounded object-contain" />
             <span class="font-bold tracking-tight text-white">Remote <span class="text-emerald-400">Timer</span></span>
           </div>
 
