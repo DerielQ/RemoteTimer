@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Remote Timer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    if (window.tailwind) {
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+              mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace']
+            }
+          }
+        }
+      };
+    }
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen flex flex-col selection:bg-emerald-500/30 selection:text-emerald-200">
+  <div id="app" class="flex-1 flex flex-col">
+    <div style="padding:2rem;color:#a1a1aa;font-family:system-ui,sans-serif;">
+      Loading Remote Timer… (If this stays blank, open via HTTP/HTTPS instead of <code>file://</code>.)
+    </div>
+  </div>
+
+  <!-- Rooms Manager Modal -->
+  <div id="rooms-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div class="w-full max-w-xl rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-semibold text-white">Event Rooms</h2>
+          <p class="text-xs text-zinc-400">Create separate rooms for different events, rehearsals, or stages.</p>
+        </div>
+        <button id="close-rooms-modal" class="rounded-lg px-2.5 py-1 text-sm text-zinc-400 hover:bg-zinc-800 hover:text-white">✕</button>
+      </div>
+
+      <div class="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5 space-y-2.5">
+        <div class="text-xs font-semibold uppercase tracking-wider text-emerald-400">Create New Room</div>
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <input id="new-room-name" type="text" placeholder="Event name (e.g. Tech Summit 2026)"
+            class="sm:col-span-6 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none" />
+          <input id="new-room-code" type="text" placeholder="Room code (optional)"
+            class="sm:col-span-3 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-2 font-mono text-xs text-emerald-300 uppercase focus:border-emerald-500 focus:outline-none" />
+          <button id="create-room-btn" class="sm:col-span-3 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400">
+            + Create
+          </button>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
+          <input id="clone-current-chk" type="checkbox" class="rounded border-zinc-700 bg-zinc-900" />
+          Copy current room's timers &amp; stage messages into the new room
+        </label>
+      </div>
+
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-xs text-zinc-400">
+          <span>Saved Rooms (<span id="rooms-count">0</span>)</span>
+          <span class="font-mono text-[11px]">Synced with Firebase when connected</span>
+        </div>
+        <div id="rooms-list" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cloud Sync Modal -->
+  <div id="sync-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-semibold text-white">Cross-Device Cloud Sync (Firebase RTDB)</h2>
+          <p class="text-xs text-zinc-400">Connect once per device; all your rooms stay synced live across devices.</p>
+        </div>
+        <button id="close-sync-modal" class="rounded-lg px-2.5 py-1 text-sm text-zinc-400 hover:bg-zinc-800 hover:text-white">✕</button>
+      </div>
+
+      <div class="space-y-3 text-sm">
+        <div>
+          <label class="block text-xs font-medium text-zinc-300 mb-1">Active Room Code</label>
+          <input id="modal-room-input" type="text" placeholder="e.g. MY-SHOW-01"
+            class="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-zinc-300 mb-1">Firebase Config JSON (Project Settings → Web App)</label>
+          <textarea id="modal-firebase-json" rows="6" placeholder='{"apiKey":"...","authDomain":"...","databaseURL":"https://YOUR-PROJECT-default-rtdb.firebaseio.com","projectId":"...","appId":"..."}'
+            class="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-3 font-mono text-xs text-emerald-300 focus:border-emerald-500 focus:outline-none"></textarea>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between pt-2 border-t border-zinc-800">
+        <button id="clear-firebase-btn" class="rounded-lg border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-900/50">
+          Disconnect Cloud
+        </button>
+        <div class="flex items-center gap-2">
+          <button id="cancel-sync-btn" class="rounded-lg border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700">
+            Cancel
+          </button>
+          <button id="save-sync-btn" class="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400">
+            Save &amp; Connect
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Outputs & Links Modal -->
+  <div id="outputs-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-semibold text-white">Role Views &amp; Device Links</h2>
+          <p class="text-xs text-zinc-400">Open dedicated screens for room <span id="outputs-room-label" class="font-mono text-emerald-400"></span>.</p>
+        </div>
+        <button id="close-outputs-modal" class="rounded-lg px-2.5 py-1 text-sm text-zinc-400 hover:bg-zinc-800 hover:text-white">✕</button>
+      </div>
+      <div id="outputs-link-list" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
