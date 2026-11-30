@@ -77,6 +77,9 @@ let mirrorViewer = false;
 let pseudoFullscreen = false;
 let isRemoteApplying = false;
 let isRendering = false;
+let editingTimerIndex = null;
+let insertAfterIndex = null;
+let draggedTimerIndex = null;
 
 let fbDb = null;
 let fbRoomRef = null;
@@ -389,6 +392,8 @@ async function switchRoom(newRoomCode, customName) {
   const resolvedName = (customName && customName.trim()) || roomsIndex[clean]?.name || clean;
   ensureRoomInIndex(clean, resolvedName);
   currentRoom = clean;
+  editingTimerIndex = null;
+  insertAfterIndex = null;
   syncUrlParams();
   state = loadLocalState(currentRoom);
   if (customName && customName.trim()) {
@@ -591,37 +596,116 @@ function deleteMessage(msgId) {
   });
 }
 
-function addTimerItem(title, minutes, tag = 'CUE') {
+function addTimerItem(title, minutes, tag = 'CUE', insertIndex = null) {
   const cleanTitle = (title || 'Untitled Segment').trim();
   const mins = Math.max(0.1, Number(minutes) || 5);
+  const newItem = {
+    id: 't_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+    title: cleanTitle,
+    durationMs: Math.round(mins * 60 * 1000),
+    warnSec: 120,
+    dangerSec: 30,
+    tag: (tag || 'CUE').trim().toUpperCase() || 'CUE',
+    autoStart: true
+  };
+
+  const nextTimers = [...state.timers];
+  const targetIdx = typeof insertIndex === 'number' && insertIndex >= 0 && insertIndex <= nextTimers.length
+    ? insertIndex
+    : nextTimers.length;
+
+  nextTimers.splice(targetIdx, 0, newItem);
+
+  const nextActiveIdx = targetIdx <= state.activeIndex ? state.activeIndex + 1 : state.activeIndex;
+  editingTimerIndex = null;
+  insertAfterIndex = null;
+
   pushState({
     ...state,
-    timers: [
-      ...state.timers,
-      {
-        id: 't_' + Date.now().toString(36),
-        title: cleanTitle,
-        durationMs: Math.round(mins * 60 * 1000),
-        warnSec: 120,
-        dangerSec: 30,
-        tag: (tag || 'CUE').toUpperCase(),
-        autoStart: true
-      }
-    ]
+    timers: nextTimers,
+    activeIndex: nextActiveIdx
+  });
+}
+
+function updateTimerItem(index, updates) {
+  if (index < 0 || index >= state.timers.length) return;
+  const oldTimer = state.timers[index];
+  const cleanTitle = (updates.title || '').trim() || oldTimer.title;
+  const mins = Math.max(0.1, Number(updates.minutes) || (oldTimer.durationMs / 60000));
+  const nextDurationMs = Math.round(mins * 60 * 1000);
+  const cleanTag = (updates.tag !== undefined ? updates.tag : oldTimer.tag || 'CUE').trim().toUpperCase() || 'CUE';
+
+  const nextTimers = state.timers.map((t, i) =>
+    i === index
+      ? { ...t, title: cleanTitle, durationMs: nextDurationMs, tag: cleanTag }
+      : t
+  );
+
+  let nextRemainingMs = state.remainingMs;
+  if (index === state.activeIndex && !state.running) {
+    nextRemainingMs = nextDurationMs;
+  }
+
+  editingTimerIndex = null;
+  pushState({
+    ...state,
+    timers: nextTimers,
+    remainingMs: nextRemainingMs
+  });
+}
+
+function moveTimerItem(fromIndex, toIndex) {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= state.timers.length ||
+    toIndex >= state.timers.length
+  ) {
+    return;
+  }
+
+  const nextTimers = [...state.timers];
+  const [moved] = nextTimers.splice(fromIndex, 1);
+  nextTimers.splice(toIndex, 0, moved);
+
+  let nextActiveIdx = state.activeIndex;
+  if (state.activeIndex === fromIndex) {
+    nextActiveIdx = toIndex;
+  } else if (fromIndex < state.activeIndex && toIndex >= state.activeIndex) {
+    nextActiveIdx = state.activeIndex - 1;
+  } else if (fromIndex > state.activeIndex && toIndex <= state.activeIndex) {
+    nextActiveIdx = state.activeIndex + 1;
+  }
+
+  editingTimerIndex = null;
+  insertAfterIndex = null;
+  pushState({
+    ...state,
+    timers: nextTimers,
+    activeIndex: nextActiveIdx
   });
 }
 
 function deleteTimerItem(index) {
   if (state.timers.length <= 1) return;
   const nextTimers = state.timers.filter((_, i) => i !== index);
-  const nextIdx = Math.min(state.activeIndex, nextTimers.length - 1);
+  let nextIdx = state.activeIndex;
+  if (index < state.activeIndex) {
+    nextIdx = state.activeIndex - 1;
+  } else if (index === state.activeIndex) {
+    nextIdx = Math.min(state.activeIndex, nextTimers.length - 1);
+  }
+
+  editingTimerIndex = null;
+  insertAfterIndex = null;
   pushState({
     ...state,
     timers: nextTimers,
     activeIndex: nextIdx,
-    running: false,
-    startedAt: null,
-    remainingMs: nextTimers[nextIdx].durationMs
+    running: index === state.activeIndex ? false : state.running,
+    startedAt: index === state.activeIndex ? null : state.startedAt,
+    remainingMs: index === state.activeIndex ? nextTimers[nextIdx].durationMs : state.remainingMs
   });
 }
 
@@ -784,7 +868,7 @@ function render() {
         <div class="flex flex-wrap items-center gap-2.5">
           <div class="flex items-center gap-2">
             <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
-            <span class="font-bold tracking-tight text-white">Remote <span class="text-emerald-400">Timer</span></span>
+            <span class="font-bold tracking-tight text-white">StageTimer <span class="text-emerald-400">Pro</span></span>
           </div>
 
           <button id="open-rooms-modal-btn" class="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs hover:border-emerald-500/60 hover:bg-zinc-800">
@@ -1133,28 +1217,93 @@ function renderControllerView(activeTimer, remMs, activeMsg, totalShowMs, roomMe
           <h2 class="text-base font-semibold text-white">Rundown Timers</h2>
           <span class="font-mono text-xs text-zinc-400">Total: ${formatDurationShort(totalShowMs)}</span>
         </div>
-        <div class="grid grid-cols-12 gap-2">
-          <input id="new-timer-title" type="text" placeholder="Segment title"
-            class="col-span-6 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none" />
-          <input id="new-timer-mins" type="number" min="0.1" step="0.5" value="10"
-            class="col-span-3 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none" />
-          <button id="add-timer-btn" class="col-span-3 rounded-lg bg-emerald-500 px-2.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400">+ Add</button>
+
+        <div class="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
+          <div class="grid grid-cols-12 gap-2">
+            <input id="new-timer-title" type="text" placeholder="Segment title"
+              class="col-span-6 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none" />
+            <input id="new-timer-mins" type="number" min="0.1" step="0.5" value="10"
+              class="col-span-3 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none" />
+            <input id="new-timer-tag" type="text" placeholder="Tag" value="CUE"
+              class="col-span-3 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 font-mono text-xs uppercase text-white focus:border-emerald-500 focus:outline-none" />
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="new-timer-position" class="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 focus:border-emerald-500 focus:outline-none">
+              <option value="${state.timers.length}">Position: At end (#${state.timers.length + 1})</option>
+              <option value="0">Position: At top (before #1)</option>
+              ${state.timers.map((t, i) => `
+                <option value="${i + 1}">Position: After #${i + 1} (${escapeHtml(t.title)})</option>
+              `).join('')}
+            </select>
+            <button id="add-timer-btn" class="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400">+ Add</button>
+          </div>
         </div>
+
         <div class="space-y-2 max-h-[62vh] overflow-y-auto pr-1">
           ${state.timers.map((t, idx) => {
             const isSelected = idx === state.activeIndex;
+            const isEditing = editingTimerIndex === idx;
+            const isInsertingHere = insertAfterIndex === idx;
+            const minsVal = Math.round((t.durationMs / 60000) * 100) / 100;
+
             return `
-              <div class="rounded-xl border p-3 flex items-center justify-between gap-2 ${
+              <div draggable="${!isEditing}" data-timer-row="${idx}" class="timer-row rounded-xl border p-3 transition ${
                 isSelected ? 'border-emerald-500/70 bg-emerald-950/20' : 'border-zinc-800 bg-zinc-950/70'
               }">
-                <button data-select-timer="${idx}" class="select-timer-btn flex-1 text-left">
-                  <div class="text-xs font-semibold text-white">${idx + 1}. ${escapeHtml(t.title)}</div>
-                  <div class="font-mono text-[11px] text-zinc-400">${formatDurationShort(t.durationMs)} · ${escapeHtml(t.tag || 'CUE')}</div>
-                </button>
-                ${state.timers.length > 1 ? `
-                  <button data-del-timer="${idx}" class="del-timer-btn rounded-lg px-2 py-1 text-xs text-zinc-400 hover:bg-red-950/60 hover:text-red-300">✕</button>
-                ` : ''}
+                ${isEditing ? `
+                  <div class="space-y-2">
+                    <div class="grid grid-cols-12 gap-2">
+                      <input id="edit-timer-title-${idx}" type="text" value="${escapeHtml(t.title)}" placeholder="Segment title"
+                        class="col-span-6 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none" />
+                      <input id="edit-timer-mins-${idx}" type="number" min="0.1" step="0.5" value="${minsVal}"
+                        class="col-span-3 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none" />
+                      <input id="edit-timer-tag-${idx}" type="text" value="${escapeHtml(t.tag || 'CUE')}" placeholder="Tag"
+                        class="col-span-3 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs uppercase text-white focus:border-emerald-500 focus:outline-none" />
+                    </div>
+                    <div class="flex items-center justify-end gap-1.5">
+                      <button type="button" class="cancel-edit-timer-btn rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-700">Cancel</button>
+                      <button type="button" data-save-timer="${idx}" class="save-edit-timer-btn rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-emerald-400">Save</button>
+                    </div>
+                  </div>
+                ` : `
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                      <span class="cursor-grab text-zinc-500 hover:text-zinc-300 select-none text-xs" title="Drag to reorder">⋮⋮</span>
+                      <button data-select-timer="${idx}" class="select-timer-btn min-w-0 flex-1 text-left">
+                        <div class="truncate text-xs font-semibold text-white">${idx + 1}. ${escapeHtml(t.title)}</div>
+                        <div class="font-mono text-[11px] text-zinc-400">${formatDurationShort(t.durationMs)} · ${escapeHtml(t.tag || 'CUE')}</div>
+                      </button>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button data-move-up="${idx}" ${idx === 0 ? 'disabled' : ''} class="move-up-btn rounded-md px-1.5 py-1 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-30 disabled:pointer-events-none" title="Move up">▲</button>
+                      <button data-move-down="${idx}" ${idx === state.timers.length - 1 ? 'disabled' : ''} class="move-down-btn rounded-md px-1.5 py-1 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-30 disabled:pointer-events-none" title="Move down">▼</button>
+                      <button data-insert-after="${idx}" class="insert-after-btn rounded-md px-1.5 py-1 text-xs text-zinc-400 hover:bg-emerald-950/60 hover:text-emerald-300" title="Insert segment below">＋</button>
+                      <button data-edit-timer="${idx}" class="edit-timer-btn rounded-md px-1.5 py-1 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-amber-300" title="Edit segment">✎</button>
+                      ${state.timers.length > 1 ? `
+                        <button data-del-timer="${idx}" class="del-timer-btn rounded-md px-1.5 py-1 text-xs text-zinc-400 hover:bg-red-950/60 hover:text-red-300" title="Delete segment">✕</button>
+                      ` : ''}
+                    </div>
+                  </div>
+                `}
               </div>
+
+              ${isInsertingHere ? `
+                <div class="rounded-xl border border-emerald-500/50 bg-emerald-950/20 p-3 space-y-2">
+                  <div class="text-[11px] font-medium text-emerald-300">Insert segment after #${idx + 1} (${escapeHtml(t.title)})</div>
+                  <div class="grid grid-cols-12 gap-2">
+                    <input id="inline-insert-title-${idx}" type="text" placeholder="Segment title"
+                      class="col-span-6 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none" />
+                    <input id="inline-insert-mins-${idx}" type="number" min="0.1" step="0.5" value="5"
+                      class="col-span-3 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none" />
+                    <input id="inline-insert-tag-${idx}" type="text" placeholder="Tag" value="CUE"
+                      class="col-span-3 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 font-mono text-xs uppercase text-white focus:border-emerald-500 focus:outline-none" />
+                  </div>
+                  <div class="flex items-center justify-end gap-1.5">
+                    <button type="button" class="cancel-inline-insert-btn rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-700">Cancel</button>
+                    <button type="button" data-confirm-insert="${idx + 1}" class="confirm-inline-insert-btn rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-emerald-400">Insert Here</button>
+                  </div>
+                </div>
+              ` : ''}
             `;
           }).join('')}
         </div>
@@ -1293,14 +1442,124 @@ function bindEvents() {
   });
   document.getElementById('viewer-fullscreen-btn')?.addEventListener('click', toggleViewerFullscreen);
 
-  document.getElementById('add-timer-btn')?.addEventListener('click', () => {
+  // Add timer at selected position
+  const submitNewTimer = () => {
     const titleEl = document.getElementById('new-timer-title');
     const minsEl = document.getElementById('new-timer-mins');
-    addTimerItem(titleEl.value, minsEl.value);
+    const tagEl = document.getElementById('new-timer-tag');
+    const posEl = document.getElementById('new-timer-position');
+    const pos = posEl ? Number(posEl.value) : state.timers.length;
+    addTimerItem(titleEl.value, minsEl.value, tagEl ? tagEl.value : 'CUE', pos);
     titleEl.value = '';
+  };
+  document.getElementById('add-timer-btn')?.addEventListener('click', submitNewTimer);
+  document.getElementById('new-timer-title')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitNewTimer();
+    }
   });
-  document.querySelectorAll('.select-timer-btn').forEach(btn => btn.addEventListener('click', () => selectTimer(Number(btn.dataset.selectTimer), false)));
-  document.querySelectorAll('.del-timer-btn').forEach(btn => btn.addEventListener('click', () => deleteTimerItem(Number(btn.dataset.delTimer))));
+
+  // Select, reorder, edit, inline-insert, and delete timers
+  document.querySelectorAll('.select-timer-btn').forEach(btn =>
+    btn.addEventListener('click', () => selectTimer(Number(btn.dataset.selectTimer), false))
+  );
+  document.querySelectorAll('.move-up-btn').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.moveUp);
+      moveTimerItem(idx, idx - 1);
+    })
+  );
+  document.querySelectorAll('.move-down-btn').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.moveDown);
+      moveTimerItem(idx, idx + 1);
+    })
+  );
+  document.querySelectorAll('.edit-timer-btn').forEach(btn =>
+    btn.addEventListener('click', () => {
+      editingTimerIndex = Number(btn.dataset.editTimer);
+      insertAfterIndex = null;
+      render();
+      document.getElementById(`edit-timer-title-${editingTimerIndex}`)?.focus();
+    })
+  );
+  document.querySelectorAll('.cancel-edit-timer-btn').forEach(btn =>
+    btn.addEventListener('click', () => {
+      editingTimerIndex = null;
+      render();
+    })
+  );
+  document.querySelectorAll('.save-edit-timer-btn').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.saveTimer);
+      const titleVal = document.getElementById(`edit-timer-title-${idx}`)?.value;
+      const minsVal = document.getElementById(`edit-timer-mins-${idx}`)?.value;
+      const tagVal = document.getElementById(`edit-timer-tag-${idx}`)?.value;
+      updateTimerItem(idx, { title: titleVal, minutes: minsVal, tag: tagVal });
+    })
+  );
+  document.querySelectorAll('.insert-after-btn').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.insertAfter);
+      insertAfterIndex = insertAfterIndex === idx ? null : idx;
+      editingTimerIndex = null;
+      render();
+      if (insertAfterIndex !== null) {
+        document.getElementById(`inline-insert-title-${idx}`)?.focus();
+      }
+    })
+  );
+  document.querySelectorAll('.cancel-inline-insert-btn').forEach(btn =>
+    btn.addEventListener('click', () => {
+      insertAfterIndex = null;
+      render();
+    })
+  );
+  document.querySelectorAll('.confirm-inline-insert-btn').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const targetPos = Number(btn.dataset.confirmInsert);
+      const rowIdx = targetPos - 1;
+      const titleVal = document.getElementById(`inline-insert-title-${rowIdx}`)?.value;
+      const minsVal = document.getElementById(`inline-insert-mins-${rowIdx}`)?.value;
+      const tagVal = document.getElementById(`inline-insert-tag-${rowIdx}`)?.value;
+      addTimerItem(titleVal, minsVal, tagVal, targetPos);
+    })
+  );
+  document.querySelectorAll('.del-timer-btn').forEach(btn =>
+    btn.addEventListener('click', () => deleteTimerItem(Number(btn.dataset.delTimer)))
+  );
+
+  // Drag-and-drop reordering for rundown rows
+  document.querySelectorAll('.timer-row').forEach(row => {
+    row.addEventListener('dragstart', (e) => {
+      draggedTimerIndex = Number(row.dataset.timerRow);
+      row.classList.add('opacity-50');
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    });
+    row.addEventListener('dragend', () => {
+      draggedTimerIndex = null;
+      row.classList.remove('opacity-50', 'border-emerald-400');
+    });
+    row.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (draggedTimerIndex !== null && Number(row.dataset.timerRow) !== draggedTimerIndex) {
+        row.classList.add('border-emerald-400');
+      }
+    });
+    row.addEventListener('dragleave', () => {
+      row.classList.remove('border-emerald-400');
+    });
+    row.addEventListener('drop', (e) => {
+      e.preventDefault();
+      row.classList.remove('border-emerald-400');
+      const targetIndex = Number(row.dataset.timerRow);
+      if (draggedTimerIndex !== null && draggedTimerIndex !== targetIndex) {
+        moveTimerItem(draggedTimerIndex, targetIndex);
+      }
+      draggedTimerIndex = null;
+    });
+  });
 
   document.getElementById('ctrl-focus-msg-chk')?.addEventListener('change', (e) => pushState({ ...state, focusMessage: e.target.checked }));
 
