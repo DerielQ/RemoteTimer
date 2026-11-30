@@ -963,8 +963,8 @@ function render() {
       <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2.5">
           <div class="flex items-center gap-2">
-            <img src="./hourglass.png" alt="Remote Timer logo" class="h-6 w-6 rounded object-contain" />
-            <span class="font-bold tracking-tight text-white">Remote <span class="text-emerald-400">Timer</span></span>
+            <img src="./hourglass.png" alt="RemoteTimer logo" class="h-6 w-6 rounded object-contain" />
+            <span class="font-bold tracking-tight text-white">Remote<span class="text-emerald-400">Timer</span></span>
           </div>
 
           <button id="open-rooms-modal-btn" class="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs hover:border-emerald-500/60 hover:bg-zinc-800">
