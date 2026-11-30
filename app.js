@@ -524,19 +524,99 @@ async function createNewRoom(nameInput, codeInput, cloneCurrent) {
   await switchRoom(code, cleanName);
 }
 
-async function deleteRoom(code) {
+let pendingDeleteRoomCode = null;
+
+function ensureDeleteModalElement() {
+  let modal = document.getElementById('delete-room-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'delete-room-modal';
+    modal.className = 'fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4 backdrop-blur-sm';
+    modal.innerHTML = `
+      <div class="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-5 space-y-4 shadow-2xl">
+        <div class="space-y-1">
+          <h3 class="text-base font-bold text-white">Delete Room?</h3>
+          <p class="text-xs text-zinc-400">
+            Are you sure you want to delete <span id="delete-room-target" class="font-semibold text-white"></span>?
+            This removes its local data and Firebase room state.
+          </p>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button id="cancel-delete-room-btn" type="button" class="rounded-lg border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700">
+            Cancel
+          </button>
+          <button id="confirm-delete-room-btn" type="button" class="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500">
+            Delete Room
+          </button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    bindDeleteModalButtons();
+  }
+  return modal;
+}
+
+function closeDeleteRoomModal() {
+  pendingDeleteRoomCode = null;
+  const modal = document.getElementById('delete-room-modal');
+  modal?.classList.add('hidden');
+  modal?.classList.remove('flex');
+}
+
+function openDeleteRoomModal(code) {
   const clean = sanitizeRoom(code);
   if (Object.keys(roomsIndex).length <= 1) {
     alert('You need at least one room.');
     return;
   }
 
-  const roomLabel = (roomsIndex[clean]?.name && roomsIndex[clean].name !== 'Demo Event')
-    ? `${roomsIndex[clean].name} (${clean})`
-    : clean;
+  pendingDeleteRoomCode = clean;
+  const modal = ensureDeleteModalElement();
+  const targetEl = document.getElementById('delete-room-target');
+  const roomName = roomsIndex[clean]?.name;
+  const label = (roomName && roomName !== 'Demo Event') ? `${roomName} (${clean})` : clean;
 
-  const confirmed = confirm(`Delete room "${roomLabel}"? This removes its local and cloud timer state.`);
-  if (!confirmed) return;
+  if (targetEl) targetEl.textContent = label;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function bindDeleteModalButtons() {
+  const cancelBtn = document.getElementById('cancel-delete-room-btn');
+  const confirmBtn = document.getElementById('confirm-delete-room-btn');
+  const modal = document.getElementById('delete-room-modal');
+
+  if (cancelBtn && !cancelBtn.dataset.bound) {
+    cancelBtn.dataset.bound = '1';
+    cancelBtn.addEventListener('click', closeDeleteRoomModal);
+  }
+
+  if (confirmBtn && !confirmBtn.dataset.bound) {
+    confirmBtn.dataset.bound = '1';
+    confirmBtn.addEventListener('click', async () => {
+      const codeToDelete = pendingDeleteRoomCode;
+      closeDeleteRoomModal();
+      if (codeToDelete) {
+        await deleteRoom(codeToDelete);
+      }
+    });
+  }
+
+  if (modal && !modal.dataset.bound) {
+    modal.dataset.bound = '1';
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeDeleteRoomModal();
+    });
+  }
+}
+
+async function deleteRoom(code) {
+  const clean = sanitizeRoom(code);
+  if (Object.keys(roomsIndex).length <= 1) {
+    alert('You need at least one room.');
+    return;
+  }
 
   delete roomsIndex[clean];
   saveRoomsIndex(roomsIndex);
@@ -915,8 +995,8 @@ function renderRoomsModalList() {
   });
 
   listEl.querySelectorAll('.del-room-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      await deleteRoom(btn.dataset.delRoom);
+    btn.addEventListener('click', () => {
+      openDeleteRoomModal(btn.dataset.delRoom);
     });
   });
 }
@@ -971,8 +1051,8 @@ function render() {
       <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2.5">
           <div class="flex items-center gap-2">
-            <img src="./hourglass.png" alt="RemoteTimer logo" class="h-6 w-6 rounded object-contain" />
-            <span class="font-bold tracking-tight text-white">Remote<span class="text-emerald-400">Timer</span></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+            <span class="font-bold tracking-tight text-white">Remote <span class="text-emerald-400">Timer</span></span>
           </div>
 
           <button id="open-rooms-modal-btn" class="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs hover:border-emerald-500/60 hover:bg-zinc-800">
@@ -1422,6 +1502,7 @@ function renderControllerView(activeTimer, remMs, activeMsg, totalShowMs, roomMe
 }
 
 function bindEvents() {
+  bindDeleteModalButtons();
   document.querySelectorAll('.view-tab-btn').forEach(btn => btn.addEventListener('click', () => switchView(btn.dataset.view)));
 
   document.getElementById('save-firebase-btn')?.addEventListener('click', saveRoomToFirebase);
