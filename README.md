@@ -1,4 +1,4 @@
-#RemoteTimer
+# RemoteTimer
 
 A lightweight, real-time stage timer, rundown controller, cue display, and audience Q&A web app built with vanilla JavaScript, `BroadcastChannel` / `localStorage`, and optional Firebase Realtime Database sync.
 
