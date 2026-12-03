@@ -1,4 +1,4 @@
-<img width="20" height="20" alt="Neon Teal Hourglass Signal Icon" src="https://github.com/user-attachments/assets/30903564-8125-4c97-aea3-75bb791410a4" />#RemoteTimer
+<img width="20" height="20" alt="Neon Teal Hourglass Signal Icon" src="https://github.com/user-attachments/assets/30903564-8125-4c97-aea3-75bb791410a4" />##RemoteTimer
 
 A lightweight, real-time stage timer, rundown controller, cue display, and audience Q&A web app built with vanilla JavaScript, `BroadcastChannel` / `localStorage`, and optional Firebase Realtime Database sync.
 
